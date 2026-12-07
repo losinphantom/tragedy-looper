@@ -1,13 +1,15 @@
 import {
   createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
-  type MouseEvent as ReactMouseEvent, type RefObject,
+  type CSSProperties, type MouseEvent as ReactMouseEvent, type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { LOCATIONS, type CharacterId, type LocationId, type RoleId } from '@tragedy-looper/shared';
 import {
-  boardImage, cardBackImage, cardDef, cardImage, characterDef, characterImage, characterName, roleName,
+  boardImage, cardBackImage, cardDef, cardImage, characterDef, characterImage, characterName, roleDef, roleName,
 } from '../../lib/catalog';
-import { DECK_META, LOCATION_NAMES, PHASE_LABELS, ROLE_SHORT } from '../../lib/labels';
+import { fitTiles } from '../../lib/board-layout';
+import { DECK_META, LOCATION_NAMES, PHASE_LABELS, ROLE_SHORT, TRAIT_LABELS } from '../../lib/labels';
+import { roleBadges, roleCapLabel } from '../../lib/rule-sheet';
 import { isMoveKind, previewMove, type MovePreview } from '../../lib/move-preview';
 import {
   cardsOnTarget, charactersAt, checkCardTarget, effectiveForbidden, isPanicked, knownKindsOn,
@@ -28,6 +30,26 @@ function useRegister(key: string) {
     if (el) registry.set(key, el);
     else registry.delete(key);
   }, [registry, key]);
+}
+
+/** 监听元素内容区尺寸（地点格人物区用于求解牌宽） */
+function useElementSize<T extends HTMLElement>(): [RefObject<T | null>, { width: number; height: number }] {
+  const ref = useRef<T>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const update = () => {
+      const width = el.clientWidth;
+      const height = el.clientHeight;
+      setSize((cur) => (cur.width === width && cur.height === height ? cur : { width, height }));
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, size];
 }
 
 interface DragState {
@@ -168,7 +190,9 @@ function LocationCell({ locationId, col, row }: { readonly locationId: LocationI
     setPopover({ target, x: event.clientX, y: event.clientY });
   };
 
-  const density = chars.length <= 3 ? 'd-lg' : chars.length <= 5 ? 'd-md' : chars.length <= 8 ? 'd-sm' : 'd-xs';
+  const [charsRef, charsBox] = useElementSize<HTMLDivElement>();
+  const fit = fitTiles(chars.length, charsBox);
+  const charsStyle = { '--tw': `${fit.width}px`, '--gap': `${fit.gap}px` } as CSSProperties;
 
   return (
     <section
@@ -214,7 +238,7 @@ function LocationCell({ locationId, col, row }: { readonly locationId: LocationI
           <i>◆</i>{intrigue}
         </button>
       </header>
-      <div className={`tl-loc-chars ${density}`}>
+      <div ref={charsRef} className={`tl-loc-chars ${fit.tier}`} style={charsStyle}>
         {chars.map((state) => <CharacterTile key={state.characterId} state={state} />)}
       </div>
       {moveClass && (
@@ -241,7 +265,22 @@ function CharacterTile({ state }: { readonly state: CharacterState }) {
   const revealed = view.loopState.revealedRoles[id] as RoleId | undefined;
   const trueRole = isMastermind ? (view.secretScenario?.hiddenRolesByCharacter[id] as RoleId | undefined) ?? 'person' : undefined;
   const forbidden = effectiveForbidden(id, state);
-  const [inspect, setInspect] = useState<DOMRect>();
+  const [inspect, setInspect] = useState<{ readonly rect: DOMRect; readonly pinned: boolean }>();
+
+  // 钉住的大图：点击空白处或按 Esc 关闭
+  useEffect(() => {
+    if (!inspect?.pinned) return undefined;
+    const close = () => setInspect(undefined);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') close();
+    };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [inspect?.pinned]);
 
   let targetClass = '';
   if (selected) {
@@ -326,58 +365,129 @@ function CharacterTile({ state }: { readonly state: CharacterState }) {
       <button
         type="button"
         className="tl-char-info"
-        aria-label={`${def.nameZh} 详情`}
-        onMouseEnter={(event) => setInspect(event.currentTarget.getBoundingClientRect())}
-        onMouseLeave={() => setInspect(undefined)}
+        aria-label={`${def.nameZh} 详情与高清卡面`}
+        title="查看高清卡面与能力（点击钉住）"
+        onMouseEnter={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          setInspect((cur) => (cur?.pinned ? cur : { rect, pinned: false }));
+        }}
+        onMouseLeave={() => setInspect((cur) => (cur?.pinned ? cur : undefined))}
+        onMouseDown={(event) => event.stopPropagation()}
         onClick={(event) => {
           event.stopPropagation();
-          setInspect((cur) => (cur ? undefined : event.currentTarget.getBoundingClientRect()));
+          const rect = event.currentTarget.getBoundingClientRect();
+          setInspect((cur) => (cur?.pinned ? undefined : { rect, pinned: true }));
         }}
       >
         i
       </button>
       <SlotStack target={target} compact />
       {!state.alive && <span className="tl-corpse-stamp">尸体</span>}
-      {inspect && <CharacterInspect characterId={id} anchor={inspect} />}
+      {inspect && (
+        <CharacterInspect
+          state={state}
+          anchor={inspect.rect}
+          pinned={inspect.pinned}
+          {...(revealed ? { revealedRole: revealed } : {})}
+          {...(trueRole && trueRole !== revealed ? { secretRole: trueRole } : {})}
+        />
+      )}
     </div>
   );
 }
 
-function CharacterInspect({ characterId, anchor }: { readonly characterId: CharacterId; readonly anchor: DOMRect }) {
-  const def = characterDef(characterId);
-  const traitText: Record<string, string> = { student: '学生', boy: '少年', girl: '少女', adult: '大人', man: '男性', woman: '女性' };
-  const width = 300;
-  const left = Math.min(window.innerWidth - width - 12, Math.max(12, anchor.right + 8));
-  const top = Math.min(window.innerHeight - 280, Math.max(56, anchor.top - 20));
+const INSPECT_INFO_W = 330;
+
+/** 高清看卡浮层：原版 440px 完整角色卡 + 结构化特征 / 禁入 / 好感能力对照 */
+function CharacterInspect({ state, anchor, pinned, revealedRole, secretRole }: {
+  readonly state: CharacterState;
+  readonly anchor: DOMRect;
+  readonly pinned: boolean;
+  readonly revealedRole?: RoleId;
+  readonly secretRole?: RoleId;
+}) {
+  const id = state.characterId;
+  const def = characterDef(id);
+  const imageH = Math.min(615, window.innerHeight - 96);
+  const imageW = Math.round(imageH / (615 / 440));
+  const width = imageW + INSPECT_INFO_W + 30;
+  const rightSide = anchor.left + anchor.width / 2 < window.innerWidth / 2;
+  const rawLeft = rightSide ? anchor.right + 14 : anchor.left - width - 14;
+  const left = Math.min(window.innerWidth - width - 10, Math.max(10, rawLeft));
+  const top = Math.max(54, Math.min(window.innerHeight - imageH - 34, anchor.top + anchor.height / 2 - imageH / 2));
+  const role = revealedRole ? roleDef(revealedRole) : undefined;
+  const secret = secretRole && secretRole !== 'person' ? roleDef(secretRole) : undefined;
   return createPortal(
-    <div className="tl-inspect" style={{ left, top, width }} role="tooltip">
-      <div className="tl-inspect-head">
-        <img src={characterImage(characterId)} alt="" />
-        <div>
+    <div
+      className={`tl-inspect ${pinned ? 'is-pinned' : ''}`}
+      style={{ left, top, width }}
+      role="dialog"
+      aria-label={`${def.nameZh} 角色卡`}
+      onMouseDown={(event) => event.stopPropagation()}
+    >
+      <img className="tl-inspect-card" src={characterImage(id)} alt={def.nameZh} style={{ width: imageW, height: imageH }} />
+      <div className="tl-inspect-info" style={{ maxHeight: imageH }}>
+        <div className="tl-inspect-title">
           <strong>{def.nameZh}</strong>
           <span className="tl-muted">{def.nameEn}</span>
-          <div className="tl-inspect-traits">
-            {def.traits.map((trait) => <span key={trait} className="tl-tag">{traitText[trait] ?? trait}</span>)}
-            <span className="tl-tag tl-tag-red">不安临界 {def.paranoiaLimit}</span>
-          </div>
-          {def.forbiddenLocations.length > 0 && (
-            <span className="tl-inspect-forbid">禁入：{def.forbiddenLocations.map((loc) => LOCATION_NAMES[loc]).join('、')}</span>
-          )}
+          {pinned && <span className="tl-inspect-pin">已钉住 · Esc 关闭</span>}
         </div>
+        <div className="tl-inspect-stats">
+          <span className="tok-goodwill">♥ 好感 {state.goodwill}</span>
+          <span className="tok-paranoia">✦ 不安 {state.paranoia}/{def.paranoiaLimit}</span>
+          <span className="tok-intrigue">◆ 阴谋 {state.intrigue}</span>
+          {!state.alive && <span className="is-dead">尸体</span>}
+        </div>
+        <dl className="tl-inspect-facts">
+          <dt>特征</dt>
+          <dd>{def.traits.length > 0 ? def.traits.map((trait) => <span key={trait} className="tl-tag">{TRAIT_LABELS[trait]}</span>) : <span className="tl-muted">无</span>}</dd>
+          <dt>不安上限</dt>
+          <dd>{def.paranoiaLimit}</dd>
+          <dt>初始地点</dt>
+          <dd>{def.initialLocations.length > 0 ? def.initialLocations.map((loc) => LOCATION_NAMES[loc]).join('、') : '由剧本指定'}</dd>
+          <dt>禁入区</dt>
+          <dd className={def.forbiddenLocations.length > 0 ? 'is-forbid' : ''}>
+            {def.forbiddenLocations.length > 0 ? def.forbiddenLocations.map((loc) => LOCATION_NAMES[loc]).join('、') : '无'}
+            {state.forbiddenLocationsRevoked ? '（本轮回已解除）' : ''}
+          </dd>
+        </dl>
+        <h5>好感能力</h5>
+        <ul className="tl-inspect-abilities">
+          {def.abilities.map((ability) => (
+            <li key={ability.id}>
+              <div className="tl-inspect-ability-head">
+                {ability.goodwillRank !== undefined
+                  ? <span className="tl-hearts">{'♥'.repeat(ability.goodwillRank)}</span>
+                  : <span className="tl-tag">被动</span>}
+                {ability.timesPerLoop ? <span className="tl-tag">每轮 {ability.timesPerLoop} 次</span> : null}
+                {ability.minLoop ? <span className="tl-tag">第 {ability.minLoop} 轮回起</span> : null}
+                {ability.restrictedToLocations ? <span className="tl-tag">限{ability.restrictedToLocations.map((loc) => LOCATION_NAMES[loc]).join('/')}</span> : null}
+                {ability.immuneToGoodwillRefusal ? <span className="tl-tag tl-tag-amber">无视友好拒绝</span> : null}
+                {ability.mastermindUsableCondition ? <span className="tl-tag tl-tag-red">剧作家亦可发动</span> : null}
+              </div>
+              <p>{ability.descriptionZh}</p>
+            </li>
+          ))}
+          {def.abilities.length === 0 && <li className="tl-muted">无</li>}
+        </ul>
+        {role && <InspectRole label="已公开身份" role={role} />}
+        {secret && <InspectRole label="机密身份（仅剧作家可见）" role={secret} secret />}
       </div>
-      <ul className="tl-inspect-abilities">
-        {def.abilities.map((ability) => (
-          <li key={ability.id}>
-            {ability.goodwillRank !== undefined
-              ? <span className="tl-hearts">{'♥'.repeat(ability.goodwillRank)}</span>
-              : <span className="tl-tag">被动</span>}
-            {ability.timesPerLoop ? <span className="tl-tag">每轮 {ability.timesPerLoop} 次</span> : null}
-            <p>{ability.descriptionZh}</p>
-          </li>
-        ))}
-      </ul>
     </div>,
     document.body,
+  );
+}
+
+function InspectRole({ label, role, secret = false }: { readonly label: string; readonly role: NonNullable<ReturnType<typeof roleDef>>; readonly secret?: boolean }) {
+  return (
+    <div className={`tl-inspect-role ${secret ? 'is-secret' : ''}`}>
+      <h5>{label}：{role.nameZh}</h5>
+      <div className="tl-inspect-ability-head">
+        <span className="tl-tag">{roleCapLabel(role)}</span>
+        {roleBadges(role).map((badge) => <span key={badge} className="tl-tag tl-tag-amber">{badge}</span>)}
+      </div>
+      {role.abilities.map((ability) => <p key={ability.id}>{ability.descriptionZh}</p>)}
+    </div>
   );
 }
 

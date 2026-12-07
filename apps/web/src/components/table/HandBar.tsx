@@ -54,6 +54,7 @@ export function HandBar() {
                   </button>
                 );
               })}
+              {activeDeck && <HandHint canPlace={placeable.includes(activeDeck)} />}
             </div>
             {activeDeck && <HandCards deckId={activeDeck} canPlace={placeable.includes(activeDeck)} />}
           </>
@@ -62,6 +63,16 @@ export function HandBar() {
       <DecisionPanel />
     </footer>
   );
+}
+
+/** 牌组页签行右侧的操作提示：参与弹性布局，空间不足时自动省略而不压住页签 */
+function HandHint({ canPlace }: { readonly canPlace: boolean }) {
+  const { view, selected } = useTable();
+  if (canPlace && selected) return null;
+  const text = canPlace
+    ? '选一张牌，点击或拖到棋盘上的角色 / 地点'
+    : view.legalActions.includes('place_card') ? '这副牌组今日已出牌' : '当前不是你的盖牌时机';
+  return <span className={`tl-hand-hint ${canPlace ? 'is-live' : ''}`} title={text}>{text}</span>;
 }
 
 function HandCards({ deckId, canPlace }: { readonly deckId: DeckId; readonly canPlace: boolean }) {
@@ -102,8 +113,6 @@ function HandCards({ deckId, canPlace }: { readonly deckId: DeckId; readonly can
           </button>
         );
       })}
-      {!canPlace && <div className="tl-hand-hint">{view.legalActions.includes('place_card') ? '这副牌组今日已出牌' : '当前不是你的盖牌时机'}</div>}
-      {canPlace && !selected && <div className="tl-hand-hint is-live">选一张牌，点击或拖到棋盘上的角色 / 地点</div>}
     </div>
   );
 }

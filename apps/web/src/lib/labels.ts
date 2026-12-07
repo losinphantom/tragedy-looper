@@ -1,5 +1,6 @@
 import type {
-  DayPhase, DeckId, GameMode, IncidentOutcome, LocationId, RoleId, TableTalkMode, TokenKind, ViewerSeatId,
+  AbilityTiming, CharacterTrait, DayPhase, DeckId, GameMode, GoodwillRefusalKind, IncidentOutcome, LocationId, RoleId,
+  TableTalkMode, TokenKind, ViewerSeatId,
 } from '@tragedy-looper/shared';
 
 /** 每日 9 步阶段中文标签（原书 p.19–26） */
@@ -102,4 +103,34 @@ export const MATCH_STATUS_LABELS: Readonly<Record<string, string>> = {
   final_guess: '最终推理',
   protagonists_win: '主角胜利',
   mastermind_win: '剧作家胜利',
+};
+
+/** 能力 / 剧情规则触发时机 */
+export const TIMING_LABELS: Readonly<Record<AbilityTiming, string>> = {
+  always: '常驻',
+  loop_start: '轮回开始',
+  day_start: '晨间',
+  card_resolve: '行动牌结算',
+  mastermind_ability: '剧作家能力阶段',
+  goodwill_ability: '好感能力阶段',
+  incident: '事件阶段',
+  day_end: '夜间',
+  last_day_end: '最终日夜间',
+  loop_end: '轮回结束',
+};
+
+export const TRAIT_LABELS: Readonly<Record<CharacterTrait, string>> = {
+  student: '学生',
+  boy: '少年',
+  girl: '少女',
+  adult: '大人',
+  man: '男性',
+  woman: '女性',
+};
+
+/** 身份的好感拒绝徽章（none 不显示） */
+export const REFUSAL_LABELS: Readonly<Record<GoodwillRefusalKind, string | undefined>> = {
+  none: undefined,
+  optional: '友好无视',
+  mandatory: '绝对友好无视',
 };

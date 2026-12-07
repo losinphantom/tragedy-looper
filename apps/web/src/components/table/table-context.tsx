@@ -2,7 +2,9 @@ import { createContext, useContext } from 'react';
 import type { RoomStateMessage, SharedNotes } from '@tragedy-looper/protocol';
 import type { ActionCardId, CharacterId, DeckId, LocationId } from '@tragedy-looper/shared';
 import type { GameClient, SessionInfo } from '../../net/game-client';
+import type { RuleAnchor, RuleSection } from '../../lib/rule-sheet';
 import type { ActionDraft, CardTarget, MatchView, Snapshot } from '../../lib/types';
+import type { NotesController } from './use-notes';
 
 export interface SelectedCard {
   readonly deckId: DeckId;
@@ -20,6 +22,12 @@ export interface PopoverState {
   readonly target: CardTarget;
   readonly x: number;
   readonly y: number;
+}
+
+/** 规则表大浮层状态：可指定初始分类与需要高亮定位的条目 */
+export interface RuleSheetState {
+  readonly section: RuleSection;
+  readonly focus?: RuleAnchor;
 }
 
 export interface TableCtx {
@@ -46,6 +54,10 @@ export interface TableCtx {
   /** 选中手牌后点击棋盘目标 */
   readonly placeOn: (target: CardTarget) => void;
   readonly moveCharacter: (characterId: CharacterId, locationId: LocationId) => void;
+  readonly notes: NotesController;
+  readonly ruleSheet: RuleSheetState | undefined;
+  readonly openRuleSheet: (state?: RuleSheetState) => void;
+  readonly closeRuleSheet: () => void;
 }
 
 export const TableContext = createContext<TableCtx | null>(null);

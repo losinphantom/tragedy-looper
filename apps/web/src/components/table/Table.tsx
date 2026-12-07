@@ -10,9 +10,17 @@ import { DataBar } from './DataBar';
 import { HandBar } from './HandBar';
 import { StatusOverlays } from './StatusOverlays';
 import { Drawer } from '../drawer/Drawer';
+import { RuleSheetOverlay } from '../rules/RuleSheet';
 import {
-  TableContext, type PopoverState, type SelectedCard, type TableCtx, type TargetPicker,
+  TableContext, type PopoverState, type RuleSheetState, type SelectedCard, type TableCtx, type TargetPicker,
 } from './table-context';
+import { useNotesController } from './use-notes';
+
+/** 输入控件内按键不触发全局快捷键 */
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
+}
 
 export function Table() {
   const client = useClient();
@@ -30,6 +38,10 @@ export function Table() {
   const [popover, setPopover] = useState<PopoverState>();
   const [zoomCard, setZoomCard] = useState<SelectedCard['cardId']>();
   const [drawerOpen, setDrawerOpen] = useState(true);
+  const [ruleSheet, setRuleSheet] = useState<RuleSheetState>();
+  const notes = useNotesController({ client, room, seat: view.viewerSeat, sharedNotes: state.sharedNotes });
+  const openRuleSheet = useCallback((next?: RuleSheetState) => setRuleSheet(next ?? { section: 'all' }), []);
+  const closeRuleSheet = useCallback(() => setRuleSheet(undefined), []);
 
   // 快照更新后校正失效的选中牌与悬浮条
   useEffect(() => {
@@ -44,7 +56,13 @@ export function Table() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if ((event.key === 'r' || event.key === 'R') && !event.ctrlKey && !event.metaKey && !event.altKey && !isTypingTarget(event.target)) {
+        event.preventDefault();
+        setRuleSheet((current) => (current ? undefined : { section: 'all' }));
+        return;
+      }
       if (event.key !== 'Escape') return;
+      setRuleSheet(undefined);
       setSelected(undefined);
       setPicker(undefined);
       setPopover(undefined);
@@ -82,9 +100,9 @@ export function Table() {
   const ctx = useMemo<TableCtx>(() => ({
     client, view, snapshot, room, session, sharedNotes: state.sharedNotes, isMastermind, canAdjust,
     selected, setSelected, hoverCharacter, setHoverCharacter, picker, setPicker, popover, setPopover,
-    zoomCard, setZoomCard, dispatch, placeOn, moveCharacter,
+    zoomCard, setZoomCard, dispatch, placeOn, moveCharacter, notes, ruleSheet, openRuleSheet, closeRuleSheet,
   }), [client, view, snapshot, room, session, state.sharedNotes, isMastermind, canAdjust, selected,
-    hoverCharacter, picker, popover, zoomCard, dispatch, placeOn, moveCharacter]);
+    hoverCharacter, picker, popover, zoomCard, dispatch, placeOn, moveCharacter, notes, ruleSheet, openRuleSheet, closeRuleSheet]);
 
   const tone = isMastermind ? 'mastermind' : view.viewerSeat === 'spectator' ? 'spectator' : 'protagonist';
 
@@ -98,6 +116,7 @@ export function Table() {
         <AdjustPopover />
         <CardZoom />
         <StatusOverlays />
+        {ruleSheet && <RuleSheetOverlay />}
       </div>
     </TableContext.Provider>
   );

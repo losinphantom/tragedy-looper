@@ -11,7 +11,7 @@ import { ConnectionPill } from '../lobby/WaitingRoom';
 import { useTable } from './table-context';
 
 export function DataBar() {
-  const { view, client, room } = useTable();
+  const { view, client, room, ruleSheet, openRuleSheet, closeRuleSheet } = useTable();
   const { status } = useClientState();
   const script = useScriptInfo(view.publicScript.scriptId);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -75,6 +75,16 @@ export function DataBar() {
         {turn.mine && <span className="tl-turn-flag">轮到你</span>}
         <span className="tl-turn-text">{turn.text}</span>
       </div>
+
+      <button
+        type="button"
+        className={`tl-rule-btn ${ruleSheet ? 'is-open' : ''}`}
+        onClick={() => (ruleSheet ? closeRuleSheet() : openRuleSheet())}
+        title="剧集规则表：主线 / 支线 / 身份 / 事件（快捷键 R）"
+        aria-pressed={ruleSheet !== undefined}
+      >
+        <span aria-hidden>📜</span>规则表<kbd>R</kbd>
+      </button>
 
       <div className="tl-db-badges">
         <span className="tl-leader-badge" title="当日领袖">♛ {SEAT_LABELS[dayState.leaderSeat]}</span>
