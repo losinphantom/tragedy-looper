@@ -1,107 +1,136 @@
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { readFile } from 'node:fs/promises';
-import { extname, join, resolve } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { WebSocketServer } from 'ws';
-import {
-  PROTOCOL_VERSION,
-  parseClientMessage,
-  serializeServerMessage,
-} from '@tragedy-looper/protocol';
+import { WebSocket, WebSocketServer } from 'ws';
+import { parseClientMessage, serializeServerMessage } from '@tragedy-looper/protocol';
+import { handleHttpRequest } from './http.js';
+import { RoomManager, type RoomManagerOptions } from './room-manager.js';
+import type { RoomConnection } from './room-session.js';
 
-const MIME_BY_EXT: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.webp': 'image/webp',
-  '.png': 'image/png',
-  '.svg': 'image/svg+xml',
-};
+const defaultWebDist = fileURLToPath(new URL('../../web/dist', import.meta.url));
 
-const currentDir = fileURLToPath(new URL('.', import.meta.url));
-const webDistDir = resolve(currentDir, '../../web/dist');
-
-async function handleHttpRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const urlPath = (req.url ?? '/').split('?')[0] ?? '/';
-  if (urlPath === '/health') {
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ ok: true, protocolVersion: PROTOCOL_VERSION }));
-    return;
-  }
-
-  // 单端口静态托管：生产构建后直接托管 apps/web/dist
-  const safePath = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
-  const fullPath = resolve(webDistDir, safePath);
-  if (!fullPath.startsWith(webDistDir)) {
-    res.writeHead(403);
-    res.end('Forbidden');
-    return;
-  }
-
-  try {
-    const content = await readFile(fullPath);
-    const mime = MIME_BY_EXT[extname(fullPath)] ?? 'application/octet-stream';
-    res.writeHead(200, { 'Content-Type': mime });
-    res.end(content);
-  } catch {
-    res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(
-      JSON.stringify({
-        ok: false,
-        message: '静态资源未构建或路径不存在（可先运行 npm run build）。',
-        webDistDir: join(webDistDir),
-      }),
-    );
-  }
+export interface TragedyServerOptions extends Pick<
+  RoomManagerOptions, 'reconnectGraceMs' | 'emptyRoomTtlMs' | 'allowIncompleteStart'
+> {
+  readonly port?: number;
+  readonly webDistDir?: string;
+  readonly heartbeatIntervalMs?: number;
 }
 
-export function createTragedyServer(port = Number(process.env.PORT ?? 3000)) {
-  const httpServer = createServer((req, res) => {
-    void handleHttpRequest(req, res);
+export function createTragedyServer(portOrOptions: number | TragedyServerOptions = {}) {
+  const options = typeof portOrOptions === 'number' ? { port: portOrOptions } : portOrOptions;
+  const { port = Number(process.env.PORT ?? 3000), heartbeatIntervalMs = 30_000 } = options;
+  if (!Number.isSafeInteger(heartbeatIntervalMs) || heartbeatIntervalMs < 1 || heartbeatIntervalMs > 2_147_483_647) {
+    throw new RangeError('心跳间隔必须为有效的毫秒数。');
+  }
+  const webDistDir = resolve(options.webDistDir ?? defaultWebDist);
+  const manager = new RoomManager({
+    ...options,
+    now: Date.now,
+    roomCode: () => randomBytes(3).toString('hex').toUpperCase(),
+    credential: () => randomBytes(32).toString('base64url'),
   });
-
-  const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+  const httpServer = createServer((req, res) => {
+    void handleHttpRequest(req, res, manager, wss.clients.size, webDistDir).catch((error: unknown) => {
+      console.error('HTTP 请求处理失败。', error);
+      if (res.headersSent) {
+        res.destroy();
+      } else {
+        res.writeHead(500);
+        res.end();
+      }
+    });
+  });
+  const wss = new WebSocketServer({ server: httpServer, path: '/ws', maxPayload: 64 * 1024 });
+  const awaitingPong = new Set<WebSocket>();
   wss.on('connection', (socket) => {
-    socket.on('message', (raw) => {
-      const msg = parseClientMessage(raw.toString('utf-8'));
-      if (!msg) {
-        socket.send(
-          serializeServerMessage({
-            type: 'error',
-            code: 'INVALID_MESSAGE',
-            message: '无法解析客户端指令格式。',
-          }),
-        );
+    const connection: RoomConnection = {
+      send: (message) => {
+        if (socket.readyState === WebSocket.OPEN) socket.send(serializeServerMessage(message));
+      },
+      replace: () => socket.close(4001, 'Session replaced'),
+    };
+    socket.on('pong', () => awaitingPong.delete(socket));
+    socket.on('error', () => socket.terminate());
+    socket.on('close', () => {
+      awaitingPong.delete(socket);
+      manager.disconnect(connection);
+    });
+    socket.on('message', (raw, isBinary) => {
+      if (socket.readyState !== WebSocket.OPEN) return;
+      const message = isBinary ? null : parseClientMessage(raw.toString());
+      if (!message) {
+        connection.send({ type: 'error', code: 'INVALID_MESSAGE', message: '无法解析客户端指令格式。' });
         return;
       }
-      if (msg.type === 'ping') {
-        socket.send(
-          serializeServerMessage({
-            type: 'pong',
-            protocolVersion: PROTOCOL_VERSION,
-            serverTimeMs: Date.now(),
-          }),
-        );
+      try {
+        manager.handle(connection, message);
+      } catch (error) {
+        console.error('房间指令处理失败。', error);
+        socket.close(1011, 'Internal error');
       }
     });
   });
 
-  return {
-    httpServer,
-    wss,
-    start(): Promise<void> {
-      return new Promise((resolveStart) => {
-        httpServer.listen(port, () => {
-          console.log(`[tragedy-looper/server] 单端口监听中: http://127.0.0.1:${port} (WS: /ws)`);
-          resolveStart();
-        });
+  let heartbeat: NodeJS.Timeout | undefined;
+  let starting: Promise<void> | undefined;
+  let closing: Promise<void> | undefined;
+
+  function start(): Promise<void> {
+    if (closing) return Promise.reject(new Error('服务已关闭。'));
+    starting ??= new Promise<void>((resolveStart, rejectStart) => {
+      httpServer.once('error', rejectStart);
+      httpServer.listen(port, () => {
+        httpServer.off('error', rejectStart);
+        heartbeat = setInterval(() => {
+          manager.sweep();
+          for (const socket of wss.clients) {
+            if (socket.readyState !== WebSocket.OPEN || awaitingPong.has(socket)) {
+              socket.terminate();
+              continue;
+            }
+            awaitingPong.add(socket);
+            socket.ping();
+          }
+        }, heartbeatIntervalMs);
+        resolveStart();
       });
+    });
+    return starting;
+  }
+
+  function close(): Promise<void> {
+    closing ??= (async () => {
+      await starting?.catch(() => undefined);
+      clearInterval(heartbeat);
+      for (const socket of wss.clients) socket.terminate();
+      const webSocketClosed = new Promise<void>((resolveClose) => wss.close(() => resolveClose()));
+      const httpClosed = new Promise<void>((resolveClose) => {
+        httpServer.close(() => resolveClose());
+        httpServer.closeAllConnections();
+      });
+      await Promise.all([webSocketClosed, httpClosed]);
+    })();
+    return closing;
+  }
+
+  return {
+    httpServer, wss, start, close,
+    get port(): number {
+      const address = httpServer.address();
+      return typeof address === 'object' && address !== null ? address.port : port;
     },
   };
 }
 
 const isEntrypoint = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isEntrypoint) {
-  void createTragedyServer().start();
+  const server = createTragedyServer();
+  void server.start().then(() => {
+    console.log(`[tragedy-looper/server] 单端口监听中 http://127.0.0.1:${server.port}，WebSocket /ws`);
+  }).catch((error: unknown) => {
+    console.error('服务启动失败。', error);
+    process.exitCode = 1;
+  });
 }

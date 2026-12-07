@@ -34,12 +34,13 @@ describe('Phase 0 引擎与联机协议集成冒烟测试', () => {
 
     const heroView = projectView(nextState, 'protagonist_1');
     const wirePayload = serializeServerMessage({
-      type: 'room_view',
+      type: 'match_snapshot',
       protocolVersion: PROTOCOL_VERSION,
       roomId: nextState.matchId,
       viewerSeat: 'protagonist_1',
       revision: 1,
       view: heroView,
+      legalActions: heroView.legalActions,
     });
 
     expect(wirePayload).not.toContain('murder_plan');

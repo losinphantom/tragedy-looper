@@ -466,9 +466,10 @@ export const OFFICIAL_SCRIPTS: readonly ScriptDef[] = [
   },
 ] as const;
 
-export const SCRIPT_BY_ID: Readonly<Record<ScriptId, ScriptDef>> = Object.fromEntries(
-  OFFICIAL_SCRIPTS.map((script) => [script.id, script]),
-) as Record<ScriptId, ScriptDef>;
+// 未引用剧本索引的前端可移除整个初始化表达式，避免把机密目录打进公开资源。
+export const SCRIPT_BY_ID: Readonly<Record<ScriptId, ScriptDef>> = /* @__PURE__ */ (() =>
+  Object.fromEntries(OFFICIAL_SCRIPTS.map((script) => [script.id, script])) as Record<ScriptId, ScriptDef>
+)();
 
 export function getScriptById(id: ScriptId): ScriptDef {
   return SCRIPT_BY_ID[id];
