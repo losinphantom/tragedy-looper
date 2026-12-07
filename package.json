@@ -1,0 +1,28 @@
+{
+  "name": "tragedy-looper",
+  "version": "0.1.0",
+  "private": true,
+  "description": "《惨剧轮回（Tragedy Looper）》同核双模纯 TS 规则引擎与单端口联机牌桌",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "sync:assets": "python -X utf8 scripts/sync-assets.py",
+    "typecheck": "tsc -b tsconfig.json && tsc -p apps/web/tsconfig.json --noEmit",
+    "build": "npm run build -w @tragedy-looper/shared && npm run build -w @tragedy-looper/content && npm run build -w @tragedy-looper/engine && npm run build -w @tragedy-looper/protocol && npm run build -w @tragedy-looper/server && npm run build -w @tragedy-looper/web",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "dev:server": "npm run dev -w @tragedy-looper/server",
+    "dev:web": "npm run dev -w @tragedy-looper/web"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.21",
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.4"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

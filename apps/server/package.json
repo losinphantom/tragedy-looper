@@ -1,0 +1,22 @@
+{
+  "name": "@tragedy-looper/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b tsconfig.json",
+    "typecheck": "tsc --noEmit",
+    "dev": "node --watch ./dist/index.js",
+    "start": "node ./dist/index.js"
+  },
+  "dependencies": {
+    "@tragedy-looper/content": "*",
+    "@tragedy-looper/engine": "*",
+    "@tragedy-looper/protocol": "*",
+    "@tragedy-looper/shared": "*",
+    "ws": "^8.18.2"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.1"
+  }
+}
